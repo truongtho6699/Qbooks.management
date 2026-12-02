@@ -15,7 +15,7 @@ Mỗi video Drive chỉ gắn được **một lần**: hoặc vào một đơn,
 2. **Cấp quyền:**
    - Nhân viên cần quyền **Người đóng góp** (Contributor) trở lên để tải video vào thư mục.
    - **Tài khoản Google của hệ thống** cần ít nhất quyền **Người xem** (Viewer) trên Shared Drive. Đây là tài khoản đã cấp `GOOGLE_REFRESH_TOKEN`, cũng là tài khoản đang dùng để chuyển video R2 sang Drive.
-3. **Khai báo biến môi trường** trên Cloudflare Pages (Settings → Variables). Mỗi biến nhận đường link thư mục hoặc mã thư mục:
+3. **(Không bắt buộc) Khai báo biến môi trường.** Mặc định hệ thống dùng hai thư mục đã tạo sẵn trong "Lưu trữ video": [Video đóng hàng - tải lên](https://drive.google.com/drive/folders/1UOJoZ9kRts1u3gM3bT3b6X4vYlLNYa60) và [Video Media - tải lên](https://drive.google.com/drive/folders/1tSt7MBXoHE1Oomhn2KqA4gXzhw8of144). Muốn dùng thư mục khác thì trên Cloudflare Pages (Settings → Variables). Mỗi biến nhận đường link thư mục hoặc mã thư mục:
    - `DRIVE_PICK_PACK_FOLDER`: thư mục video đóng hàng.
    - `DRIVE_PICK_MEDIA_FOLDER`: thư mục video Media.
 4. **Chạy migration** `migrations/0019_drive_inbox_links.sql` trên D1. Migration này chỉ thêm bảng `drive_links`, không sửa dữ liệu cũ.
