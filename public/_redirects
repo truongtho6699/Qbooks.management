@@ -1,0 +1,6 @@
+# Two installable entry points of the same app: each opens straight into its module,
+# with its own name and home-screen icon. The page itself is the same index.html.
+/dong-hang   /index.html   200
+/dong-hang/  /index.html   200
+/media       /index.html   200
+/media/      /index.html   200

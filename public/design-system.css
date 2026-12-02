@@ -638,3 +638,7 @@
 .qbook-drive-chip>button{border:0;background:none;color:#5b6b84;font-size:18px;line-height:1;min-width:32px;min-height:32px;border-radius:999px;cursor:pointer}
 .qbook-drive-chip>button:hover{background:#dbe7fb;color:#17223b}
 .qbook-media-drive-pick{margin-top:6px}
+
+/* ===== App entries (2026-12-02): /dong-hang and /media carry their own colour on the logo mark ===== */
+html[data-entry="dong-hang"] header.top .brand .symbol{background:#0f766e!important}
+html[data-entry="media"] header.top .brand .symbol{background:#6d28d9!important}

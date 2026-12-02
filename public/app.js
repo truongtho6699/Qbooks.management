@@ -534,7 +534,10 @@ async function nativeResume(){
 async function bootstrap(){
  try{
   const r=await api('GET','/api/bootstrap');state.user=r.user;
-  const access=await api('GET','/api/menu-access');state.menuKeys=access.menus||[];
+  const access=await api('GET','/api/menu-access');
+  state.modules=visibleModules(access.modules,access.menus||[],!!r.user?.rights?.admin,window.QBOOKS_ENTRY);
+  state.menuKeys=(access.menus||[]).filter(k=>moduleAllowed(k));
+  applyEntryBrand();
   $('userInfo').textContent=r.user.name+' · '+r.user.role;
   $('shippingUserBadge').textContent=r.user.name;
   $('accountMenuName').textContent=r.user.name;
@@ -550,6 +553,8 @@ async function bootstrap(){
   if(((section==='media'||params.get('nav')==='media')&&(hasMedia||rights.admin))||(!hasOrders&&hasMedia)){
    await openMedia(mediaParam||undefined);return;
   }
+  // The Đóng hàng app opens on the packing list for packers.
+  if(window.QBOOKS_ENTRY?.module==='orders'&&permitted('pack')&&!rights.admin)state.tab='pack';
   if(['overview','sale','pack','ship'].includes(tabParam)&&permitted(tabParam))state.tab=tabParam;
   state.area='orders';switchView();
   if(NATIVE_UPLOAD)nativeResume();
@@ -580,6 +585,7 @@ function setShellTitle(area,title,description=''){
 async function openMedia(view){
  if(state.area!=='media'||(view&&state.mediaView!==view)){if(!confirmLeave())return;}
  const permitted=state.menuKeys.filter(key=>key.startsWith('media.')).map(key=>key.slice(6));
+ if(!moduleAllowed('media.dashboard'))return notice('Quản lý Media không mở trong ứng dụng này.');
  if(!permitted.length&&!capabilities().admin)return notice('Bạn chưa được cấp quyền Quản lý Media.');
  const target=permitted.includes(view)?view:permitted.includes(state.mediaView)?state.mediaView:permitted[0]||'dashboard';
  state.mediaView=target;
@@ -622,7 +628,26 @@ function capabilities(){
  return {pack:!!r.dongHang,ship:!!r.vanDon,admin:!!r.admin,view:state.user?.role==='VIEW',sale:state.user?.role==='SALE'||!!r.admin};
 }
 const OPERATION_TABS=[['sale','Sale lên đơn','✎'],['pack','Đóng hàng','▣'],['ship','Vận đơn','▤']];
-function menuAllowed(key){return !!state.user?.rights?.admin||state.menuKeys.includes(key);}
+// Modules shown in this window: the ones switched on for the customer, narrowed to one module when the
+// app was opened from its own home-screen icon (/dong-hang or /media) and the user can use that module.
+function visibleModules(serverModules,menus,admin,entry){
+ const on=Array.isArray(serverModules)&&serverModules.length?serverModules:['orders','media'];
+ const want=entry?.module;
+ if(want&&on.includes(want)&&(admin||menus.some(k=>k.startsWith(want+'.'))))return [want];
+ return on;
+}
+function moduleAllowed(key){
+ const m=key.startsWith('orders.')?'orders':key.startsWith('media.')?'media':'';
+ return !m||(state.modules||['orders','media']).includes(m);
+}
+function applyEntryBrand(){
+ const entry=window.QBOOKS_ENTRY,only=(state.modules||[]).length===1?state.modules[0]:'';
+ for(const small of document.querySelectorAll('.shipping-logo small,header.top .brand small')){
+  if(!small.dataset.full)small.dataset.full=small.textContent;
+  small.textContent=entry&&only===entry.module?(only==='orders'?'Đóng hàng':'Media'):small.dataset.full;
+ }
+}
+function menuAllowed(key){return moduleAllowed(key)&&(!!state.user?.rights?.admin||state.menuKeys.includes(key));}
 function availableOperationTabs(){return OPERATION_TABS.filter(([key])=>menuAllowed('orders.'+key));}
 function isOperationTab(key){return ['sale','pack','ship'].includes(key);}
 function renderTabs(){

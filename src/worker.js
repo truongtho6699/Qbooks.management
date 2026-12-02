@@ -7,7 +7,7 @@ import {googleAccessToken} from './drive-auto-worker.js';
 import {checkDriveCopy} from './r2-drive-move.js';
 import {videoApi} from './video-manager.js';
 import {listInbox,inboxFile,inboxThumb,inboxFolder} from './drive-inbox.js';
-import {MENU_KEYS,MENU_LABELS,resolveMenuPermissions,allowedMenu,menuDefaults} from './menu-permissions.js';
+import {MENU_KEYS,MENU_LABELS,resolveMenuPermissions,allowedMenu,menuDefaults,enabledModules,moduleOf,withModules} from './menu-permissions.js';
 
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const fail=(message,status=400)=>json({error:message},status);
@@ -152,13 +152,17 @@ async function handle(req,env){
   return json({token,user:{id:user.id,email:user.email,name:user.name,role:view?'VIEW':user.role},expires});
  }
  const user=await actor(req,env);
- const permittedMenus=async()=>{if(!user.menuKeys)user.menuKeys=(await resolveMenuPermissions(env.DB,user)).keys;return user.menuKeys;};
- const requireMenu=async key=>{if(user.can_admin===1||user.role==='ADMIN')return;const x=await permittedMenus();if(!x.includes(key))throw Object.assign(new Error('Chưa được cấp quyền menu '+(MENU_LABELS[key]||key)+'.'),{status:403});};
- const requireAnyMenu=async keys=>{if(user.can_admin===1||user.role==='ADMIN')return;const x=await permittedMenus();if(!keys.some(k=>x.includes(k)))throw Object.assign(new Error('Chưa được cấp quyền chức năng.'),{status:403});};
+ const modules=enabledModules(env);
+ const moduleOff=key=>{const m=moduleOf(key);return !!m&&!modules.includes(m);};
+ const offError=()=>Object.assign(new Error('Chức năng này chưa được bật cho đơn vị của bạn.'),{status:403});
+ if(!modules.includes('orders')&&/^\/api\/(orders|uploads|shipments|groups|shipping|drive-inbox|packing-people)(\/|$)/.test(path))throw offError();
+ const permittedMenus=async()=>{if(!user.menuKeys)user.menuKeys=withModules((await resolveMenuPermissions(env.DB,user)).keys,modules);return user.menuKeys;};
+ const requireMenu=async key=>{if(moduleOff(key))throw offError();if(user.can_admin===1||user.role==='ADMIN')return;const x=await permittedMenus();if(!x.includes(key))throw Object.assign(new Error('Chưa được cấp quyền menu '+(MENU_LABELS[key]||key)+'.'),{status:403});};
+ const requireAnyMenu=async keys=>{if(keys.every(moduleOff))throw offError();if(user.can_admin===1||user.role==='ADMIN')return;const x=await permittedMenus();if(!keys.some(k=>x.includes(k)))throw Object.assign(new Error('Chưa được cấp quyền chức năng.'),{status:403});};
  if(user.role==='VIEW'&&!((method==='POST'&&['/api/logout','/api/account/change-pin'].includes(path))||(method==='GET'&&['/api/bootstrap','/api/menu-access'].includes(path)))){
   // VIEW never mutates. Only explicitly assigned screens can read protected data.
   if(method!=='GET')throw Object.assign(new Error('Tài khoản VIEW không có quyền ghi dữ liệu.'),{status:403});
-  const access=await resolveMenuPermissions(env.DB,user);user.menuKeys=access.keys;
+  const access=await resolveMenuPermissions(env.DB,user);access.keys=withModules(access.keys,modules);user.menuKeys=access.keys;
   const canReadVideo=path.startsWith('/api/video/')&&access.keys.some(key=>key.startsWith('media.'));
   const canReadOrder=(path==='/api/shipping/overview'&&access.keys.includes('orders.overview'))||
      (path==='/api/orders'&&['orders.sale','orders.pack','orders.ship'].some(key=>access.keys.includes(key)));
@@ -166,7 +170,7 @@ async function handle(req,env){
  }
  if(method==='GET'&&path==='/api/menu-access'){
   const access=await resolveMenuPermissions(env.DB,user);
-  return json({menus:access.keys,video:access.video,labels:MENU_LABELS,readOnly:user.role==='VIEW'});
+  return json({menus:withModules(access.keys,modules),video:access.video,labels:MENU_LABELS,readOnly:user.role==='VIEW',modules});
  }
  const grantMatch=path.match(/^\/api\/users\/([a-f0-9-]+)\/menus$/);
  if(grantMatch){
@@ -226,7 +230,7 @@ async function handle(req,env){
   await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(token)).run();
   return json({ok:true});
  }
- if(path.startsWith('/api/video/')){if(!user.menuKeys)user.menuKeys=(await resolveMenuPermissions(env.DB,user)).keys;return videoApi(req,env,user);}
+ if(path.startsWith('/api/video/')){if(!modules.includes('media'))throw offError();await permittedMenus();return videoApi(req,env,user);}
  if(method==='GET'&&path==='/api/bootstrap')return json({user:{id:user.id,name:user.name,email:user.email,role:user.role,rights:{dongHang:hasRole(user,'PACKER'),vanDon:hasRole(user,'SHIPPER'),admin:hasRole(user,'ADMIN')}},statuses:STATUS});
  if(method==='POST'&&path==='/api/legacy/import'){
   needRole(user,'ADMIN');
