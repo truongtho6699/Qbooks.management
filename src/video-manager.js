@@ -1,5 +1,5 @@
 // QBOOK VIDEO MANAGER — module isolated from QBooks packing and shipping.
-import {listInbox,inboxThumb,checkMediaLink,recordMediaLink} from './drive-inbox.js';
+import {listInbox,inboxThumb,checkMediaLink,recordMediaLink,userGoogleToken} from './drive-inbox.js';
 const j=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const str=(v,max=500)=>String(v??'').trim().slice(0,max);
 const err=(s,status=400)=>Object.assign(new Error(s),{status});
@@ -27,8 +27,9 @@ export async function videoApi(req,env,u){
  // Drive video inbox for filming/editing staff: unattached videos uploaded with the Google Drive app.
  if(method==='GET'&&(path==='/api/video/drive-inbox'||path==='/api/video/drive-inbox/thumb')){
   requireAnyMenu(['film','edit']);if(!rights.film&&!rights.edit)throw err('Tài khoản chưa được cấp quyền quay hoặc hậu kỳ.',403);
-  if(path==='/api/video/drive-inbox/thumb')return inboxThumb(env,'media',str(url.searchParams.get('id'),200));
-  return j(await listInbox(env,'media',{pageToken:str(url.searchParams.get('pageToken'),500)}));
+  const userToken=userGoogleToken(req.headers.get('x-google-token'));
+  if(path==='/api/video/drive-inbox/thumb')return inboxThumb(env,'media',str(url.searchParams.get('id'),200),{userToken});
+  return j(await listInbox(env,'media',{pageToken:str(url.searchParams.get('pageToken'),500),userToken}));
  }
  if(method==='GET'&&path==='/api/video/lessons'){
   const book=str(url.searchParams.get('book'),60);

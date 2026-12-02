@@ -27,3 +27,14 @@ Mỗi video Drive chỉ gắn được **một lần**: hoặc vào một đơn,
 - Video phải tải xong lên Drive thì mới hiện trong danh sách. Google chỉ hiện tệp sau khi tải xong, và không lưu thời điểm bắt đầu tải.
 - Ảnh thu nhỏ do Google tạo sau vài phút. Video vừa tải lên có thể chỉ hiện biểu tượng ▶ trong lúc chờ.
 - Nếu bỏ một video khỏi bài/tiết Media bằng cách thay liên kết khác, video cũ sẽ hiện lại trong danh sách chưa gắn.
+
+## Khi máy chủ chưa đọc được Drive
+
+Nếu khóa Google trên máy chủ (`GOOGLE_OAUTH_CLIENT_SECRET`/`GOOGLE_REFRESH_TOKEN`) chưa đúng, cửa sổ chọn video hiện nút **Cho phép truy cập Google Drive**:
+
+- Bấm nút này, rồi chọn đúng tài khoản Google của nhân viên. QBooks chỉ xin quyền **xem** Drive, không sửa hay xóa tệp.
+- Việc này làm một lần trong mỗi phiên, khoảng 1 giờ. QBooks đọc danh sách và kiểm tra lại video khi lưu bằng chính quyền này.
+- Tài khoản đó phải được chia sẻ thư mục nhận video.
+- Ứng dụng điện thoại (bản APK) không mở được cửa sổ Google. Muốn chọn video từ Drive thì mở QBooks bằng Chrome hoặc Safari.
+
+Khi khóa trên máy chủ được sửa đúng, hệ thống tự dùng lại khóa máy chủ và nhân viên không cần bấm nút này nữa.

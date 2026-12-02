@@ -750,7 +750,7 @@ function syncQuickDrive(){
  if(note){note.hidden=!f;note.textContent=f?'✓ Đã chọn video trên Drive: '+f.name+' (bấm Lưu để ghi nhận)':'';}
 }
 async function pickMediaDrive(target){
- const picked=await openDrivePicker({endpoint:'/api/video/drive-inbox',token:()=>state.token,email:state.user?.email||'',multiple:false,
+ const picked=await openDrivePicker({endpoint:'/api/video/drive-inbox',token:()=>state.token,email:state.user?.email||'',googleClientId:state.googleClientId||'',inApp:/QBooksApp\//.test(navigator.userAgent),multiple:false,
   title:target==='output_url'?'Chọn video hậu kỳ từ Drive':'Chọn video quay từ Drive',confirmLabel:'Dùng video này'});
  const f=picked[0];if(!f)return;
  if(target==='quick'){
