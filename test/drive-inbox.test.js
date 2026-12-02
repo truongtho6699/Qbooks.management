@@ -57,7 +57,10 @@ test('inbox lists only videos that are not attached yet, with uploader and durat
 
 test('inbox needs a configured folder and only accepts finished videos from it',async()=>{
  const DB=d1();
- await assert.rejects(listInbox({DB},'media',{token:'t'}),/DRIVE_PICK_MEDIA_FOLDER/);
+ await assert.rejects(listInbox({DB,DRIVE_PICK_DEFAULTS:'off'},'media',{token:'t'}),/DRIVE_PICK_MEDIA_FOLDER/);
+ const {inboxFolder,DEFAULT_INBOX}=await import('../src/drive-inbox.js');
+ assert.equal(inboxFolder({},'media'),DEFAULT_INBOX.media);
+ assert.equal(inboxFolder({DRIVE_PICK_PACK_FOLDER:FOLDER},'pack'),FOLDER);
  const env={DB,DRIVE_PICK_PACK_FOLDER:FOLDER};
  const {impl}=fakeDrive([video('vidElsewhere1',{parents:['1OtherFolder000']}),video('vidPhoto00001',{mimeType:'image/jpeg'}),video('vidEmpty00001',{size:'0'})]);
  await assert.rejects(inboxFile(env,'pack','vidElsewhere1',{token:'ya29.test',fetchImpl:impl}),/không còn trong thư mục/);

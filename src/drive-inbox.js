@@ -34,8 +34,13 @@ export function driveFileIdFromUrl(value){
  }catch{return '';}
 }
 
+// Default inbox folders (inside "Lưu trữ video", where the system account already uploads).
+// DRIVE_PICK_PACK_FOLDER / DRIVE_PICK_MEDIA_FOLDER override them, e.g. for another customer.
+export const DEFAULT_INBOX={pack:'1UOJoZ9kRts1u3gM3bT3b6X4vYlLNYa60',media:'1tSt7MBXoHE1Oomhn2KqA4gXzhw8of144'};
 export function inboxFolder(env,kind){
- return folderIdFrom(kind==='media'?env.DRIVE_PICK_MEDIA_FOLDER:env.DRIVE_PICK_PACK_FOLDER);
+ const configured=kind==='media'?env.DRIVE_PICK_MEDIA_FOLDER:env.DRIVE_PICK_PACK_FOLDER;
+ if(configured!==undefined&&String(configured).trim()!=='')return folderIdFrom(configured);
+ return env.DRIVE_PICK_DEFAULTS==='off'?'':DEFAULT_INBOX[kind==='media'?'media':'pack'];
 }
 function needFolder(env,kind){
  const id=inboxFolder(env,kind);
