@@ -57,3 +57,14 @@ export async function resolveMenuPermissions(db,user){
 export function allowedMenu(user,key){
  return user.can_admin===1||user.role==='ADMIN'||Array.isArray(user.menuKeys)&&user.menuKeys.includes(key);
 }
+
+// Modules switched on for this customer (Cloudflare variable QBOOKS_MODULES, e.g. "orders" or
+// "orders,media"). Unset means both. A switched-off module is hidden and refused for everyone, admins included.
+export const MODULES=['orders','media'];
+export function enabledModules(env){
+ const raw=String(env?.QBOOKS_MODULES||'').toLowerCase().split(/[\s,;]+/).filter(Boolean);
+ const picked=MODULES.filter(m=>raw.includes(m));
+ return picked.length?picked:MODULES.slice();
+}
+export const moduleOf=key=>key.startsWith('orders.')?'orders':key.startsWith('media.')?'media':'';
+export function withModules(keys,modules){return keys.filter(key=>{const m=moduleOf(key);return !m||modules.includes(m);});}
