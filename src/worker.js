@@ -6,7 +6,7 @@ import {syncStatus,driveInit,driveChunk,sheetCommit,DIRECT_DRIVE_CHUNK,createDir
 import {googleAccessToken} from './drive-auto-worker.js';
 import {checkDriveCopy} from './r2-drive-move.js';
 import {videoApi} from './video-manager.js';
-import {listInbox,inboxFile,inboxThumb,inboxFolder} from './drive-inbox.js';
+import {listInbox,inboxFile,inboxThumb,inboxFolder,driveToken,userGoogleToken} from './drive-inbox.js';
 import {MENU_KEYS,MENU_LABELS,resolveMenuPermissions,allowedMenu,menuDefaults,enabledModules,moduleOf,withModules} from './menu-permissions.js';
 
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -737,8 +737,9 @@ async function handle(req,env){
  // ---- Drive video inbox (packing): videos uploaded with the Google Drive app, not yet attached ----
  if(method==='GET'&&(path==='/api/drive-inbox'||path==='/api/drive-inbox/thumb')){
   await requireMenu('orders.pack');needRole(user,'PACKER');
-  if(path==='/api/drive-inbox/thumb')return inboxThumb(env,'pack',clean(url.searchParams.get('id')));
-  return json(await listInbox(env,'pack',{pageToken:clean(url.searchParams.get('pageToken')).slice(0,500)}));
+  const userToken=userGoogleToken(req.headers.get('x-google-token'));
+  if(path==='/api/drive-inbox/thumb')return inboxThumb(env,'pack',clean(url.searchParams.get('id')),{userToken});
+  return json(await listInbox(env,'pack',{pageToken:clean(url.searchParams.get('pageToken')).slice(0,500),userToken}));
  }
  if(method==='POST'&&path==='/api/uploads'){
   const b=await requestJSON(req);await requireMenu(b.stage==='GIAO_HANG'?'orders.ship':'orders.pack');const order=await orderById(env,b.orderId);
@@ -884,7 +885,7 @@ async function handle(req,env){
   if(picks.length>20)throw Error('Chọn tối đa 20 video Drive cho một đơn.');
   const pickedIds=[];
   if(picks.length){
-   const token=await googleAccessToken(env),files=[];
+   const token=await driveToken(env,userGoogleToken(b.googleAccessToken)),files=[];
    for(const fileId of picks)files.push(await inboxFile(env,'pack',fileId,{token}));
    const stmts=[];
    for(const f of files){

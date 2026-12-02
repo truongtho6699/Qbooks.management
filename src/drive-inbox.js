@@ -60,9 +60,22 @@ export function shapeFile(f){
  };
 }
 
+// Status 424 tells the screen to ask the person for Drive access with their own Google account.
+export const NEEDS_GOOGLE=424;
+const USER_TOKEN=/^[A-Za-z0-9._~+/=-]{20,4096}$/;
+export function userGoogleToken(value){const t=String(value||'').trim();return USER_TOKEN.test(t)?t:'';}
+
+// Prefer the signed-in person's Google token (sent by the screen); otherwise the server's own credential.
+export async function driveToken(env,userToken){
+ if(userToken)return userToken;
+ try{return await googleAccessToken(env);}
+ catch{throw err('Cần cho phép QBooks xem Google Drive bằng tài khoản Google của bạn.',NEEDS_GOOGLE);}
+}
+
 async function driveGet(url,token,fetchImpl){
  const r=await fetchImpl(url,{headers:{Authorization:'Bearer '+token}});
  if(r.ok)return r.json();
+ if(r.status===401)throw err('Phiên Google Drive đã hết hạn. Cho phép truy cập Google Drive lại.',NEEDS_GOOGLE);
  if(r.status===403||r.status===404)throw err('Tài khoản Google của hệ thống chưa xem được thư mục hoặc video này (HTTP '+r.status+'). Thêm tài khoản đó vào Shared Drive.',502);
  throw err('Google Drive đang lỗi (HTTP '+r.status+'). Thử lại sau ít phút.',502);
 }
@@ -81,9 +94,9 @@ export async function attachedIds(db,ids){
 
 // Unattached videos in the inbox folder, newest first. Attached videos stay in the folder,
 // so a few Drive pages are scanned to fill one QBooks page.
-export async function listInbox(env,kind,{pageToken='',token,fetchImpl=fetch,want=60,maxPages=4}={}){
+export async function listInbox(env,kind,{pageToken='',token,userToken='',fetchImpl=fetch,want=60,maxPages=4}={}){
  const folder=needFolder(env,kind);
- token=token||await googleAccessToken(env);
+ token=token||await driveToken(env,userToken);
  const since=new Date(Date.now()-LOOKBACK_DAYS*864e5).toISOString();
  const out=[];let next=pageToken||'',pages=0;
  do{
@@ -103,10 +116,10 @@ export async function listInbox(env,kind,{pageToken='',token,fetchImpl=fetch,wan
 }
 
 // Re-read one file from Drive before attaching it: it must be a finished video inside the inbox folder.
-export async function inboxFile(env,kind,fileId,{token,fetchImpl=fetch}={}){
+export async function inboxFile(env,kind,fileId,{token,userToken='',fetchImpl=fetch}={}){
  if(!FILE_ID.test(String(fileId||'')))throw err('Mã video Drive không hợp lệ.');
  const folder=needFolder(env,kind);
- token=token||await googleAccessToken(env);
+ token=token||await driveToken(env,userToken);
  const f=await driveGet(DRIVE+'/files/'+encodeURIComponent(fileId)+'?supportsAllDrives=true&fields='+encodeURIComponent(FIELDS),token,fetchImpl);
  if(f.trashed||!(f.parents||[]).includes(folder))throw err('Video "'+(f.name||fileId)+'" không còn trong thư mục Drive nhận video. Tải lại danh sách.',409);
  if(!String(f.mimeType||'').startsWith('video/'))throw err('Tệp "'+(f.name||fileId)+'" không phải video.');
@@ -115,9 +128,9 @@ export async function inboxFile(env,kind,fileId,{token,fetchImpl=fetch}={}){
 }
 
 // Thumbnail through the server: Drive thumbnails of Shared Drive files need the system credential.
-export async function inboxThumb(env,kind,fileId,{fetchImpl=fetch}={}){
+export async function inboxThumb(env,kind,fileId,{userToken='',fetchImpl=fetch}={}){
  if(!FILE_ID.test(String(fileId||'')))throw err('Mã video Drive không hợp lệ.');
- const folder=needFolder(env,kind),token=await googleAccessToken(env);
+ const folder=needFolder(env,kind),token=await driveToken(env,userToken);
  const f=await driveGet(DRIVE+'/files/'+encodeURIComponent(fileId)+'?supportsAllDrives=true&fields=id,parents,trashed,thumbnailLink',token,fetchImpl);
  if(f.trashed||!(f.parents||[]).includes(folder)||!f.thumbnailLink)return new Response(null,{status:404});
  let link;try{link=new URL(f.thumbnailLink);}catch{return new Response(null,{status:404});}

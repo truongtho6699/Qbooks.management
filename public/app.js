@@ -1,4 +1,4 @@
-import {openDrivePicker,formatDuration} from './drive-picker.js';
+import {openDrivePicker,formatDuration,cachedGoogleToken} from './drive-picker.js';
 import {trackDraft,markDraftSaved,confirmLeave,protectBeforeUnload,humanizeError,showFormError,showFieldError} from './ux-guard.js';
 
 const CHUNK_BYTES=8*1024*1024;
@@ -1913,7 +1913,7 @@ function renderDrivePicks(){
 async function pickDriveVideos(e){
  e?.preventDefault();
  if(!state.selected)return;
- const picked=await openDrivePicker({endpoint:'/api/drive-inbox',token:()=>state.token,email:state.user?.email||'',
+ const picked=await openDrivePicker({endpoint:'/api/drive-inbox',token:()=>state.token,email:state.user?.email||'',googleClientId:state.googleClientId||'',inApp:IN_APP,
   title:'Chọn video đóng hàng từ Drive',confirmLabel:'Gắn vào đơn',exclude:(state.drivePicks||[]).map(f=>f.id)});
  if(!picked.length)return;
  state.drivePicks=[...(state.drivePicks||[]),...picked].slice(0,20);
@@ -1927,7 +1927,7 @@ async function savePack(){
  for(const f of $('goodsPics').files)uploads.push(['HANG_HOA',f]);
  for(const f of videoFiles())uploads.push(['VIDEO_DONG_HANG',f]);
  const driveVideoIds=(state.drivePicks||[]).map(f=>f.id);
- const payload={boxes:Number($('boxes').value),nguoiDongCung:$all('.packHelperChoice:checked').map(x=>x.value),note:$('packNote').value,driveVideoIds};
+ const payload={boxes:Number($('boxes').value),nguoiDongCung:$all('.packHelperChoice:checked').map(x=>x.value),note:$('packNote').value,driveVideoIds,...(driveVideoIds.length&&cachedGoogleToken()?{googleAccessToken:cachedGoogleToken()}:{})};
  const hasVideo=uploads.some(([stage])=>stage==='VIDEO_DONG_HANG');
  const redoMissing=repackStages(order).filter(stage=>!uploads.some(([s])=>s===stage)&&!(stage==='VIDEO_DONG_HANG'&&driveVideoIds.length));
  if(redoMissing.length)return notice('Đơn đóng lại cần tải mới: '+redoMissing.map(x=>REPACK_LABELS[x]||x).join(', ')+'.');

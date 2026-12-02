@@ -15,18 +15,19 @@ function video(id,extra={}){
   thumbnailLink:'https://lh3.googleusercontent.com/x',videoMediaMetadata:{durationMillis:'83000'},
   lastModifyingUser:{displayName:'Kho 1',emailAddress:'Kho1@Example.com'},...extra};
 }
-function fakeDrive(files){
- const calls=[];
+function fakeDrive(files,{serverAuth=true}={}){
+ const calls=[],auths=[];
  const impl=async(url,opts={})=>{
   const u=new URL(String(url));calls.push(u);
-  if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'ya29.test'});
-  assert.equal(opts.headers?.Authorization,'Bearer ya29.test');
+  if(u.hostname==='oauth2.googleapis.com')return serverAuth?Response.json({access_token:'ya29.test'}):Response.json({error:'invalid_client'},{status:401});
+  auths.push(opts.headers?.Authorization);
+  if(!['Bearer ya29.test','Bearer ya29.user-token-abcdefghij'].includes(opts.headers?.Authorization))return new Response('{}',{status:401});
   if(u.pathname==='/drive/v3/files')return Response.json({files});
   const id=decodeURIComponent(u.pathname.split('/').pop());
   const f=files.find(x=>x.id===id);
   return f?Response.json(f):new Response('{}',{status:404});
  };
- return {impl,calls};
+ return {impl,calls,auths};
 }
 
 test('folder and file ids are read from Drive links',()=>{
@@ -69,7 +70,7 @@ test('inbox needs a configured folder and only accepts finished videos from it',
  await assert.rejects(inboxFile(env,'pack','../etc',{token:'ya29.test',fetchImpl:impl}),/không hợp lệ/);
 });
 
-async function packingWorld(files){
+async function packingWorld(files,driveOpts){
  const DB=d1(),token='tok-packer';
  DB.raw.exec("INSERT INTO users(id,email,name,role,pin_salt,pin_hash,can_pack,can_admin) VALUES('u1','kho1@example.com','Kho 1','PACKER','s','h',1,1)");
  DB.raw.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(createHash('sha256').update(token).digest('hex'),'u1',Math.floor(Date.now()/1000)+3600);
@@ -77,9 +78,9 @@ async function packingWorld(files){
   DB.raw.prepare("INSERT INTO orders(id,invoice_codes,sale_name,customer) VALUES(?,?,'Sale','Khách')").run(id,'HD-'+id);
   DB.raw.prepare("INSERT INTO order_locks(order_id,user_id,stage,expires_at) VALUES(?,'u1','DONG_HANG',?)").run(id,Math.floor(Date.now()/1000)+3600);
  }
- const drive=fakeDrive(files);
+ const drive=fakeDrive(files,driveOpts);
  const env={DB,MEDIA:{delete:async()=>{}},DRIVE_PICK_PACK_FOLDER:FOLDER,GOOGLE_CLIENT_ID:'c',GOOGLE_OAUTH_CLIENT_SECRET:'s',GOOGLE_REFRESH_TOKEN:'r'};
- const call=(method,path,body)=>worker.fetch(new Request('https://q.test'+path,{method,headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:body?JSON.stringify(body):undefined}),env);
+ const call=(method,path,body,extra={})=>worker.fetch(new Request('https://q.test'+path,{method,headers:{authorization:'Bearer '+token,'content-type':'application/json',...extra},body:body?JSON.stringify(body):undefined}),env);
  return {DB,env,call,drive};
 }
 
@@ -153,4 +154,25 @@ test('screens offer the Drive picker in packing and Media',()=>{
  assert.match(media,/data-drive-pick="output_url"/);
  assert.match(media,/data-drive-pick="quick"/);
  assert.match(media,/\/api\/video\/drive-inbox/);
+});
+
+test('without a working server credential, the person\'s own Google token is used',async t=>{
+ const world=await packingWorld([video('vidU00000001')],{serverAuth:false});
+ t.mock.method(globalThis,'fetch',world.drive.impl);
+ let r=await world.call('GET','/api/drive-inbox');
+ assert.equal(r.status,424,'screen must offer "Cho phép truy cập Google Drive"');
+ assert.match((await r.json()).error,/tài khoản Google của bạn/);
+ const user={'x-google-token':'ya29.user-token-abcdefghij'};
+ r=await world.call('GET','/api/drive-inbox',null,user);
+ assert.equal(r.status,200);
+ assert.deepEqual((await r.json()).files.map(f=>f.id),['vidU00000001']);
+ assert.ok(world.drive.auths.every(a=>a==='Bearer ya29.user-token-abcdefghij'));
+ // Saving needs the token too, to re-check the video on Drive.
+ r=await world.call('POST','/api/orders/o1/pack',{boxes:1,nguoiDongCung:[],note:'',driveVideoIds:['vidU00000001']});
+ assert.equal(r.status,424);
+ r=await world.call('POST','/api/orders/o1/pack',{boxes:1,nguoiDongCung:[],note:'',driveVideoIds:['vidU00000001'],googleAccessToken:'ya29.user-token-abcdefghij'});
+ assert.equal(r.status,200,await r.clone().text());
+ // An expired personal token asks again instead of failing silently.
+ r=await world.call('GET','/api/drive-inbox',null,{'x-google-token':'ya29.expired-token-abcdefgh'});
+ assert.equal(r.status,424);
 });

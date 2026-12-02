@@ -24,6 +24,9 @@ const CSS=`
 .qdp-meta{font-size:12.5px;color:#5b6b84;margin-top:3px}
 .qdp-empty,.qdp-error{padding:28px 12px;text-align:center;color:#5b6b84;font-size:14px;line-height:1.5}
 .qdp-error{color:#b42318}
+.qdp-empty p{margin:0 0 8px}
+.qdp-empty .qdp-error{padding:4px 0 0}
+.qdp-empty .qdp-ok{font:inherit;font-weight:600;min-height:44px;border-radius:8px;padding:10px 18px;cursor:pointer;margin-top:6px}
 .qdp-foot{display:flex;align-items:center;gap:10px;justify-content:flex-end;padding:12px 16px;border-top:1px solid #dce4f0}
 .qdp-foot .qdp-count{margin-right:auto;font-size:13px;color:#5b6b84}
 .qdp-foot button{font:inherit;font-size:14px;font-weight:600;min-height:42px;border-radius:8px;padding:9px 16px;cursor:pointer}
@@ -55,13 +58,34 @@ export function visibleFiles(files,{mineOnly,email,exclude=[]}){
  return files.filter(f=>!skip.has(f.id)&&(!mineOnly||!me||f.uploaderEmail===me));
 }
 
+// The signed-in person's own Google access (read-only Drive), used when the server has no working
+// Google credential. Google only opens its window from a click, so this is called from a button.
+let cachedToken={token:'',until:0};
+export function cachedGoogleToken(){return Date.now()<cachedToken.until?cachedToken.token:'';}
+export function requestGoogleToken(clientId,email=''){
+ return new Promise((resolve,reject)=>{
+  const oauth=window.google?.accounts?.oauth2;
+  if(!oauth||!clientId)return reject(Error('Google chưa sẵn sàng. Tải lại trang bằng Chrome hoặc Safari.'));
+  const client=oauth.initTokenClient({
+   client_id:clientId,scope:'https://www.googleapis.com/auth/drive.readonly',login_hint:email||undefined,
+   callback:r=>{
+    if(r.error||!r.access_token)return reject(Error('Google chưa cấp quyền xem Drive.'));
+    cachedToken={token:r.access_token,until:Date.now()+(Math.max(120,Number(r.expires_in)||3600)-60)*1000};
+    resolve(r.access_token);
+   },
+   error_callback:e=>reject(Error('Không mở được cửa sổ Google ('+(e?.type||'đã đóng')+').'))
+  });
+  client.requestAccessToken({prompt:''});
+ });
+}
+
 function node(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
 
 /**
  * Opens the picker and resolves with the chosen files ([] when closed without choosing).
  * endpoint: '/api/drive-inbox' (Đóng hàng) or '/api/video/drive-inbox' (Media).
  */
-export function openDrivePicker({endpoint,token,email='',multiple=true,title='Chọn video từ Google Drive',confirmLabel='Gắn video',exclude=[]}){
+export function openDrivePicker({endpoint,token,email='',googleClientId='',inApp=false,multiple=true,title='Chọn video từ Google Drive',confirmLabel='Gắn video',exclude=[]}){
  if(!document.getElementById('qdpStyle')){const st=node('style');st.id='qdpStyle';st.textContent=CSS;document.head.append(st);}
  return new Promise(resolve=>{
   const dialog=node('dialog','qdp');dialog.setAttribute('aria-label',title);
@@ -78,7 +102,7 @@ export function openDrivePicker({endpoint,token,email='',multiple=true,title='Ch
   foot.append(countText,more,cancel,ok);wrap.append(head,bar,list,foot);dialog.append(wrap);document.body.append(dialog);
 
   let files=[],next=null,loading=false;const chosen=new Map(),urls=[],thumbQueue=[];let thumbRunning=0;
-  const auth=()=>({authorization:'Bearer '+(typeof token==='function'?token():token)});
+  const auth=()=>{const h={authorization:'Bearer '+(typeof token==='function'?token():token)},g=cachedGoogleToken();if(g)h['x-google-token']=g;return h;};
   const updateCount=()=>{
    ok.disabled=!chosen.size;
    ok.textContent=chosen.size>1?confirmLabel+' ('+chosen.size+')':confirmLabel;
@@ -126,6 +150,7 @@ export function openDrivePicker({endpoint,token,email='',multiple=true,title='Ch
    try{
     const r=await fetch(endpoint+(append&&next?'?pageToken='+encodeURIComponent(next):''),{headers:auth()});
     let data={};try{data=await r.json();}catch{}
+    if(r.status===424){loading=false;askGoogle(data.error);return;}
     if(!r.ok)throw Error(data.error||'Máy chủ lỗi '+r.status);
     files=append?[...files,...(data.files||[]).filter(f=>!files.some(o=>o.id===f.id))]:(data.files||[]);
     next=data.nextPageToken||null;
@@ -134,6 +159,20 @@ export function openDrivePicker({endpoint,token,email='',multiple=true,title='Ch
    }catch(e){
     loading=false;list.replaceChildren(node('div','qdp-error','Chưa tải được video từ Drive: '+e.message));more.hidden=true;
    }
+  };
+  // Server cannot read Drive by itself: let the person allow read-only access with their Google account.
+  const askGoogle=message=>{
+   list.replaceChildren();more.hidden=true;
+   const box=node('div','qdp-empty');
+   box.append(node('p',null,message||'Cần cho phép QBooks xem Google Drive bằng tài khoản Google của bạn.'));
+   if(inApp){box.append(node('p',null,'Ứng dụng điện thoại không mở được cửa sổ Google. Mở QBooks bằng Chrome hoặc Safari để chọn video từ Drive.'));list.append(box);return;}
+   box.append(node('p',null,'Chỉ cần làm một lần trong mỗi phiên. QBooks chỉ xem, không sửa hay xóa tệp.'));
+   const allow=node('button','qdp-ok','Cho phép truy cập Google Drive');allow.type='button';
+   allow.addEventListener('click',()=>{
+    allow.disabled=true;
+    requestGoogleToken(googleClientId,email).then(()=>load(false)).catch(e=>{allow.disabled=false;box.querySelector('.qdp-error')?.remove();box.append(node('p','qdp-error',e.message));});
+   });
+   box.append(allow);list.append(box);
   };
   const close=result=>{
    for(const u of urls)URL.revokeObjectURL(u);
