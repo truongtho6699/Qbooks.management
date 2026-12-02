@@ -1,4 +1,5 @@
 // QBOOK VIDEO MANAGER — module isolated from QBooks packing and shipping.
+import {listInbox,inboxThumb,checkMediaLink,recordMediaLink} from './drive-inbox.js';
 const j=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const str=(v,max=500)=>String(v??'').trim().slice(0,max);
 const err=(s,status=400)=>Object.assign(new Error(s),{status});
@@ -23,6 +24,12 @@ export async function videoApi(req,env,u){
  const requireRight=r=>{if(!rights[r]&&!rights.admin)throw err('Tài khoản chưa được cấp quyền chức năng này.',403);};
  const body=async()=>{try{return await req.json()}catch{throw err('Nội dung gửi lên không hợp lệ.')}};
  if(method==='GET'&&path==='/api/video/bootstrap')return j({user:{id:u.id,name:u.name,email:u.email,role:u.role},rights:{...rights,readOnly},menus:mediaMenus});
+ // Drive video inbox for filming/editing staff: unattached videos uploaded with the Google Drive app.
+ if(method==='GET'&&(path==='/api/video/drive-inbox'||path==='/api/video/drive-inbox/thumb')){
+  requireAnyMenu(['film','edit']);if(!rights.film&&!rights.edit)throw err('Tài khoản chưa được cấp quyền quay hoặc hậu kỳ.',403);
+  if(path==='/api/video/drive-inbox/thumb')return inboxThumb(env,'media',str(url.searchParams.get('id'),200));
+  return j(await listInbox(env,'media',{pageToken:str(url.searchParams.get('pageToken'),500)}));
+ }
  if(method==='GET'&&path==='/api/video/lessons'){
   const book=str(url.searchParams.get('book'),60);
   const sql='SELECT id,book_code,week,lesson_no,period,title,page FROM video_lessons'+(book?' WHERE book_code=?':'')+' ORDER BY book_code,id LIMIT 2500';
@@ -105,17 +112,21 @@ export async function videoApi(req,env,u){
    const v=matched[0];
    if(!['CHỜ QUAY','ĐÃ QUAY'].includes(v.status))throw err('Bài/tiết đã chuyển sang hậu kỳ. Chọn video khác trong danh sách.',409);
    if(v.raw_url===link&&v.status==='ĐÃ QUAY'&&String(v.note||'')===note)return j({ok:true,id:v.id,unchanged:true});
+   await checkMediaLink(db,link,v.id,'raw_url');
    const result=await db.prepare("UPDATE video_items SET raw_url=?,camera_id=COALESCE(camera_id,?),filmed_at=COALESCE(filmed_at,CURRENT_TIMESTAMP),status='ĐÃ QUAY',note=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('CHỜ QUAY','ĐÃ QUAY')").bind(link,u.id,note,v.id).run();
    if(!result.meta?.changes)throw err('Video đã đổi trạng thái. Vui lòng tải lại danh sách.',409);
    if(!v.filmed_at)await db.prepare('INSERT OR IGNORE INTO video_events(video_id,actor_id,event_type,details) VALUES(?,?,?,?)').bind(v.id,u.id,'FILM_COMPLETED','Hoàn thành quay trực tiếp từ đầu sách/bài/tiết').run();
+   await recordMediaLink(db,link,v.id,'raw_url',u.id);
    await log(db,u,'FILM_VIDEO',v.id,'Quay trực tiếp từ danh mục bài/tiết');
    return j({ok:true,id:v.id,updated:true});
   }
+  await checkMediaLink(db,link,'','raw_url');
   const id=crypto.randomUUID(),title=str(lesson.title||['Bài '+lesson.lesson_no,'Tiết '+lesson.period].join(' · '),300);
   const lessonText=str([lesson.lesson_no,lesson.period].filter(Boolean).join(' · '),150);
   const inserted=await db.prepare("INSERT INTO video_items(id,book_id,title,lesson,lesson_group,teacher,note,lesson_id,raw_url,camera_id,filmed_at,status) SELECT ?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,'ĐÃ QUAY' WHERE NOT EXISTS(SELECT 1 FROM video_items WHERE book_id=? AND lesson_id=?)").bind(id,bookId,title,lessonText,str(lesson.week,150),str(book.teacher,200),note,lessonId,link,u.id,bookId,lessonId).run();
   if(inserted.meta?.changes!==1)throw err('Bài/tiết vừa được người khác tạo. Tải lại và kiểm tra để tránh trùng video.',409);
   await db.prepare('INSERT OR IGNORE INTO video_events(video_id,actor_id,event_type,details) VALUES(?,?,?,?)').bind(id,u.id,'FILM_COMPLETED','Hoàn thành quay trực tiếp từ đầu sách/bài/tiết').run();
+  await recordMediaLink(db,link,id,'raw_url',u.id);
   await log(db,u,'FILM_VIDEO',id,'Tạo video và quay từ danh mục bài/tiết');
   return j({ok:true,id,created:true},201);
  }
@@ -136,9 +147,11 @@ export async function videoApi(req,env,u){
     if(!['CHỜ QUAY','ĐÃ QUAY'].includes(current.status))throw err('Video đã chuyển sang hậu kỳ.',409);
     const link=safeUrl(input.raw_url);if(!link)throw err('Cần link Drive của video gốc.');
     if(current.raw_url===link&&current.status==='ĐÃ QUAY'&&String(current.note||'')===note)return j({ok:true,unchanged:true});
+    await checkMediaLink(db,link,current.id,'raw_url');
     const r=await db.prepare("UPDATE video_items SET raw_url=?,camera_id=COALESCE(camera_id,?),filmed_at=COALESCE(filmed_at,CURRENT_TIMESTAMP),status='ĐÃ QUAY',note=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('CHỜ QUAY','ĐÃ QUAY')").bind(link,u.id,note,current.id).run();
     if(!r.meta?.changes)throw err('Video đã được người khác cập nhật.',409);
     if(!current.filmed_at)await event('FILM_COMPLETED','Lần quay hoàn tất đầu tiên');
+    await recordMediaLink(db,link,current.id,'raw_url',u.id);
   }else if(action==='edit'){
     requireMenu('edit');requireRight('edit');
     if(!['ĐÃ QUAY','ĐANG HẬU KỲ','CHỜ DUYỆT'].includes(current.status))throw err('Video chưa quay hoặc đã phát hành.',409);
@@ -147,11 +160,13 @@ export async function videoApi(req,env,u){
     if(!['ĐANG HẬU KỲ','CHỜ DUYỆT'].includes(target))throw err('Hậu kỳ không được tự phát hành video.');
     const output=safeUrl(input.output_url);
     if(target==='CHỜ DUYỆT'&&!output)throw err('Cần link bản hậu kỳ để gửi duyệt.');
+    await checkMediaLink(db,output,current.id,'output_url');
     const reviewed=target==='CHỜ DUYỆT'?'PENDING':'NONE';
     const sql="UPDATE video_items SET editor_id=COALESCE(editor_id,?),output_url=?,status=?,review_status=?,reviewed_by=NULL,reviewed_at=NULL,review_note='',edited_at=CASE WHEN ?='CHỜ DUYỆT' THEN COALESCE(edited_at,CURRENT_TIMESTAMP) ELSE edited_at END,note=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('ĐÃ QUAY','ĐANG HẬU KỲ') AND review_status!='PENDING'";
     const r=await db.prepare(sql).bind(u.id,output,target,reviewed,target,note,current.id).run();
     if(!r.meta?.changes)throw err('Video đang được duyệt hoặc trạng thái đã thay đổi.',409);
     if(target==='CHỜ DUYỆT'&&!current.edited_at)await event('EDIT_SUBMITTED','Lần nộp bản hậu kỳ đầu tiên');
+    await recordMediaLink(db,output,current.id,'output_url',u.id);
   }else if(action==='approve'||action==='reject'){
     requireMenu('edit');requireRight('manage');
     if(current.status!=='CHỜ DUYỆT'||current.review_status!=='PENDING')throw err('Chỉ duyệt video CHỜ DUYỆT.',409);

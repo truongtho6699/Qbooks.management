@@ -628,3 +628,13 @@
 .qbook-multiselect-list input[type=checkbox]{width:20px;height:20px;margin:0;flex:none}
 .qbook-multiselect-list .hint{margin:8px 10px}
 @media(max-width:340px){#appPage #detailView #packControls .pack-fields,#packControls .pack-fields{grid-template-columns:1fr!important}}
+
+/* ===== Drive video inbox (2026-12-02): pick videos uploaded with the Google Drive app ===== */
+#packControls .drive-pick-btn{margin-top:6px;width:100%}
+.qbook-drive-picked{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.qbook-drive-picked[hidden]{display:none}
+.qbook-drive-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:4px 4px 4px 10px;border:1px solid #bcd0f2;border-radius:999px;background:#f3f7ff;color:#17223b;font-size:13px;font-weight:600}
+.qbook-drive-chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.qbook-drive-chip>button{border:0;background:none;color:#5b6b84;font-size:18px;line-height:1;min-width:32px;min-height:32px;border-radius:999px;cursor:pointer}
+.qbook-drive-chip>button:hover{background:#dbe7fb;color:#17223b}
+.qbook-media-drive-pick{margin-top:6px}
