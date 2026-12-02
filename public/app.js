@@ -1,3 +1,4 @@
+import {openDrivePicker,formatDuration} from './drive-picker.js';
 import {trackDraft,markDraftSaved,confirmLeave,protectBeforeUnload,humanizeError,showFormError,showFieldError} from './ux-guard.js';
 
 const CHUNK_BYTES=8*1024*1024;
@@ -1299,8 +1300,14 @@ async function loadOrders({signal}={}){
   }
  }
 }
+// "Người đóng cùng" is a closed dropdown: the summary shows who is picked, the list opens on tap.
+function updatePackingHelpersSummary(){
+ const names=$all('.packHelperChoice:checked').map(x=>x.value);
+ $('packingHelpersSummary').textContent=names.length?names.join(', '):'Không có';
+ $('packingHelpersPicker').classList.toggle('has-value',names.length>0);
+}
 async function loadPackingHelpers(){
- const list=$('packingHelpers');list.replaceChildren();
+ const list=$('packingHelpers');list.replaceChildren();$('packingHelpersPicker').open=false;
  try{
   const result=await api('GET','/api/packing-people');
   for(const person of result.people||[]){
@@ -1309,8 +1316,13 @@ async function loadPackingHelpers(){
    const input=document.createElement('input');input.type='checkbox';input.className='packHelperChoice';input.value=person.name;
    label.append(input,document.createTextNode(person.name));list.append(label);
   }
+  if(!list.children.length)list.append(el('p','Không có nhân sự khác.','hint'));
  }catch(e){list.append(el('p','Chưa tải được danh sách nhân sự: '+e.message));}
+ updatePackingHelpersSummary();
 }
+$('packingHelpers').addEventListener('change',updatePackingHelpersSummary);
+document.addEventListener('click',e=>{const d=$('packingHelpersPicker');if(d.open&&!d.contains(e.target))d.open=false;});
+document.addEventListener('keydown',e=>{const d=$('packingHelpersPicker');if(e.key==='Escape'&&d.open){d.open=false;d.querySelector('summary').focus();}});
 const REPACK_LABELS={VIDEO_DONG_HANG:'Quay lại video',HANG_HOA:'Chụp lại ảnh hàng hóa',ANH_HOA_DON:'Chụp lại ảnh hóa đơn'};
 function repackStages(order){try{const v=JSON.parse(order?.repack_stages||'[]');return Array.isArray(v)?v:[];}catch{return [];}}
 function renderRepackBanner(order){
@@ -1332,7 +1344,7 @@ async function openOrder(order){
  }catch(e){return notice('Không lấy được khóa đơn: '+e.message);}
  state.selected=order;
  for(const id of ['invoicePics','goodsPics','videos','shippingPics'])$(id).value='';
- state.nativeVideos=[];
+ state.nativeVideos=[];state.drivePicks=[];renderDrivePicks();
  renderSelectedFiles();
  // Desktop follows the Figma split view: keep the pending-order list visible next to the form.
  show('ordersView',true);show('saleView',false);show('detailView',true);
@@ -1626,7 +1638,8 @@ function renderSelectedFiles(){
  for(const [inputId,stage,targetId] of groups)for(const file of (inputId==='videos'?videoFiles():$(inputId).files||[]))byTarget.get(targetId).push({stage,file});
  for(const [id,items] of byTarget){
   const node=$(id);if(!node)continue;node.replaceChildren();
-  if(!items.length){node.textContent=id==='packFilePreview'?'Chưa chọn tệp đóng hàng.':'Chưa chọn ảnh bàn giao.';continue;}
+  const drive=id==='packFilePreview'?(state.drivePicks||[]).length:0;
+  if(!items.length){node.textContent=id==='packFilePreview'?(drive?'Đã chọn '+drive+' video từ Drive.':'Chưa chọn tệp đóng hàng.'):'Chưa chọn ảnh bàn giao.';continue;}
   const mb=items.reduce((n,x)=>n+x.file.size,0)/1048576;
   node.append(el('strong','Đã chọn '+items.length+' tệp · '+mb.toFixed(1)+' MB'));
   for(const {stage,file} of items.slice(0,12)){
@@ -1859,6 +1872,28 @@ function cancelRecording(){
  if(recorder.media&&recorder.media.state!=='inactive'){recorder.media.onstop=null;recorder.media.stop();}
  recorderReset();$('recorderDialog').close();
 }
+// Videos uploaded with the Google Drive app (keeps uploading with the phone locked), attached when the order is saved.
+function renderDrivePicks(){
+ const box=$('drivePicked');if(!box)return;box.replaceChildren();
+ for(const f of state.drivePicks||[]){
+  const chip=el('span',null,'qbook-drive-chip');
+  chip.append(el('span','▶ '+f.name+(f.durationMs?' · '+formatDuration(f.durationMs):'')));
+  const x=document.createElement('button');x.type='button';x.textContent='×';x.setAttribute('aria-label','Bỏ video '+f.name);
+  x.addEventListener('click',e=>{e.preventDefault();state.drivePicks=state.drivePicks.filter(p=>p.id!==f.id);renderDrivePicks();});
+  chip.append(x);box.append(chip);
+ }
+ box.hidden=!(state.drivePicks||[]).length;
+ renderSelectedFiles();
+}
+async function pickDriveVideos(e){
+ e?.preventDefault();
+ if(!state.selected)return;
+ const picked=await openDrivePicker({endpoint:'/api/drive-inbox',token:()=>state.token,email:state.user?.email||'',
+  title:'Chọn video đóng hàng từ Drive',confirmLabel:'Gắn vào đơn',exclude:(state.drivePicks||[]).map(f=>f.id)});
+ if(!picked.length)return;
+ state.drivePicks=[...(state.drivePicks||[]),...picked].slice(0,20);
+ renderDrivePicks();
+}
 async function savePack(){
  if(state.saving||!state.selected)return;
  
@@ -1866,9 +1901,10 @@ async function savePack(){
  for(const f of $('invoicePics').files)uploads.push(['ANH_HOA_DON',f]);
  for(const f of $('goodsPics').files)uploads.push(['HANG_HOA',f]);
  for(const f of videoFiles())uploads.push(['VIDEO_DONG_HANG',f]);
- const payload={boxes:Number($('boxes').value),nguoiDongCung:$all('.packHelperChoice:checked').map(x=>x.value),note:$('packNote').value};
+ const driveVideoIds=(state.drivePicks||[]).map(f=>f.id);
+ const payload={boxes:Number($('boxes').value),nguoiDongCung:$all('.packHelperChoice:checked').map(x=>x.value),note:$('packNote').value,driveVideoIds};
  const hasVideo=uploads.some(([stage])=>stage==='VIDEO_DONG_HANG');
- const redoMissing=repackStages(order).filter(stage=>!uploads.some(([s])=>s===stage));
+ const redoMissing=repackStages(order).filter(stage=>!uploads.some(([s])=>s===stage)&&!(stage==='VIDEO_DONG_HANG'&&driveVideoIds.length));
  if(redoMissing.length)return notice('Đơn đóng lại cần tải mới: '+redoMissing.map(x=>REPACK_LABELS[x]||x).join(', ')+'.');
  if(state.backgroundJob&&(hasVideo||state.backgroundJob.orderId===id))return notice('Đang có video tải nền. Bạn có thể tiếp tục đóng đơn khác không kèm video.');
  if(!hasVideo){
@@ -1877,8 +1913,8 @@ async function savePack(){
    const saved=await uploadSelection(id,uploads);
    await api('POST','/api/orders/'+id+'/pack',payload);
    for(const [stage,file] of uploads)localStorage.removeItem(fingerprint(id,stage,file));
-   state.lockedOrderIds.delete(id);markDraftSaved($('packControls'));
-   notice('Đã lưu đóng hàng và '+saved.length+' tệp.',true);
+   state.lockedOrderIds.delete(id);markDraftSaved($('packControls'));state.drivePicks=[];renderDrivePicks();
+   notice('Đã lưu đóng hàng và '+(saved.length+driveVideoIds.length)+' tệp.',true);
    show('detailView',false);show('ordersView',true);await loadOrders();
   }catch(e){notice('Chưa lưu được đóng hàng: '+e.message);showFormError($('packControls'),e.message);}
   finally{setBusy(false);}
@@ -1998,6 +2034,7 @@ $('savePacking').onclick=savePack;$('saveShipping').onclick=saveShip;
 $('videos').addEventListener('change',startVideoPreUpload);
 if(NATIVE_UPLOAD)$('videos').addEventListener('click',e=>{e.preventDefault();pickNativeVideos();});
 $('recordVideoBtn').addEventListener('click',openRecorder);
+$('drivePickBtn').addEventListener('click',pickDriveVideos);
 $('recorderStart').addEventListener('click',startRecording);
 $('recorderStop').addEventListener('click',()=>recorder.media?.stop());
 $('recorderCancel').addEventListener('click',cancelRecording);

@@ -1,4 +1,5 @@
 import {checkDriveFolderAccess,resumableDriveUpload} from './video-drive.js';
+import {openDrivePicker} from './drive-picker.js';
 import {resolveMediaFolder,validateMediaPhotos,appendEvidenceLinks} from './media-upload.js';
 import {trackDraft,markDraftSaved,confirmLeave,humanizeError,showFormError,showFieldError} from './ux-guard.js';
 const $=id=>document.getElementById(id);
@@ -328,7 +329,7 @@ function quickFilmOptions(){
   '<option value="">'+(selectedBook?(lessons.length?'-- Chọn bài/tiết --':'Chưa có bài/tiết cho đầu sách này'):'Chọn đầu sách trước')+'</option>'+
   lessons.map(l=>'<option value="'+E(l.id)+'" '+(String(l.id)===String(selectedLesson)?'selected':'')+'>'+E([l.week&&'Tuần '+l.week,l.lesson_no&&'Bài '+l.lesson_no,l.period&&'Tiết '+l.period,l.title].filter(Boolean).join(' · '))+'</option>').join('')+'</select>'+
   '<small class="mini-note" id="quickFilmLessonCount">'+(selectedBook?count(lessons.length)+' bài/tiết thuộc sách này':count(state.lessons.length)+' bài/tiết trong danh mục')+'</small></div>'+
-  '<div class="field full qbook-media-direct"><label for="quickFilmFile">3. Chọn video quay trên điện thoại *</label><input id="quickFilmFile" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" required><small class="mini-note">Video MOV/MP4 tối đa 2 GB, tối đa 60 phút. Không phải dán link Drive.</small></div>'+
+  '<div class="field full qbook-media-direct"><label for="quickFilmFile">3. Chọn video quay trên điện thoại *</label><input id="quickFilmFile" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" required><button type="button" class="btn qbook-media-drive-pick" data-drive-pick="quick">Hoặc chọn video đã tải lên Drive</button><small class="mini-note" id="quickFilmDrivePicked" hidden></small><small class="mini-note">Video MOV/MP4 tối đa 2 GB, tối đa 60 phút. Không phải dán link Drive.</small></div>'+
   '<div class="field full"><label for="quickFilmImages">Ảnh minh chứng (không bắt buộc)</label><input id="quickFilmImages" type="file" accept="image/*,.heic,.heif" multiple><small class="mini-note">Tối đa 10 ảnh, 25 MB/ảnh.</small></div>'+
   '<div class="field full"><label for="quickFilmNote">Ghi chú quay</label><textarea id="quickFilmNote" name="note" maxlength="2000"></textarea></div>'+
   '<div class="field full"><p class="mini-note" id="quickFilmFolder">'+(destination?'📁 Nơi lưu: '+E(destination.label)+' ('+E(selectedBookData?.code||'')+')':'📁 Chọn sách để xác định thư mục lưu tự động')+'</p></div>'+
@@ -364,7 +365,7 @@ const mediaPhotoCache=new Map();
 function filmDetail(v){
  return panel('Thông tin video','<div class="record-card"><strong>'+E(v.book_code)+' · '+E(v.title)+'</strong><span class="mini-note">Bài học: '+E(v.lesson||'—')+' · Giáo viên: '+E(v.teacher||'—')+'</span>'+badge(v.status)+evidenceLinksHtml(v.note)+'</div>')+
  panel('Quay bài · cập nhật tiến độ','<form id="filmForm" class="form-grid">'+
- mediaDestinationHtml(v.book_id)+'<div class="field full qbook-media-direct"><label for="rawFile">Video quay (tải tự động khi bấm Lưu)</label><input id="rawFile" type="file" accept="video/*,.mov,.mp4,.m4v"><span class="mini-note" id="rawUploadStatus" role="status" aria-live="polite">Chọn video tối đa 2 GB, sau đó bấm Lưu. Hệ thống tải lên thư mục Drive mặc định của đầu sách và tự ghi liên kết.</span></div>'+
+ mediaDestinationHtml(v.book_id)+'<div class="field full qbook-media-direct"><label for="rawFile">Video quay (tải tự động khi bấm Lưu)</label><input id="rawFile" type="file" accept="video/*,.mov,.mp4,.m4v"><button type="button" class="btn qbook-media-drive-pick" data-drive-pick="raw_url">Hoặc chọn video đã tải lên Drive</button><span class="mini-note" id="rawUploadStatus" role="status" aria-live="polite">Chọn video tối đa 2 GB, sau đó bấm Lưu. Hệ thống tải lên thư mục Drive mặc định của đầu sách và tự ghi liên kết.</span></div>'+
  '<div class="field full"><label for="filmImages">Ảnh minh chứng / hậu trường (nếu có)</label><input id="filmImages" type="file" accept="image/*,.heic,.heif" multiple><span class="mini-note">Tối đa 10 ảnh, mỗi ảnh 25 MB. Ảnh cùng lưu vào thư mục Drive của video.</span></div>'+
  '<details class="qbook-link-fallback"><summary>Đã có video trên Drive? Dán liên kết thay vì tải lại</summary><div class="field"><label for="filmRawUrl">Liên kết video gốc (chỉ cần khi không chọn tệp)</label><input id="filmRawUrl" name="raw_url" type="url" placeholder="https://drive.google.com/..." value="'+E(v.raw_url||'')+'"></div></details>'+
  '<div class="field full"><label for="filmNote">Ghi chú quay</label><textarea id="filmNote" name="note">'+E(v.note||'')+'</textarea></div>'+
@@ -387,7 +388,7 @@ function editDetail(v){
  let html=panel('Chi tiết xử lý','<div class="record-card"><strong>'+E(v.book_code)+' · '+E(v.title)+'</strong>'+badge(v.status)+'<p class="mini-note">Phê duyệt: '+E(v.review_status==='APPROVED'?'Đã được duyệt':pending?'Đang chờ duyệt':v.review_status==='CHANGES_REQUESTED'?'Cần sửa lại':'Chưa gửi duyệt')+'</p>'+(v.review_note?'<p>'+E(v.review_note)+'</p>':'')+'<span class="mini-note">Video gốc: '+(v.raw_url?'<a href="'+E(v.raw_url)+'" target="_blank" rel="noopener noreferrer">Mở video gốc</a>':'Chưa có liên kết')+'</span>'+evidenceLinksHtml(v.note)+'</div>');
  if(canEdit&&['ĐÃ QUAY','ĐANG HẬU KỲ'].includes(v.status)){
   html+=panel('Biên tập và gửi duyệt','<form id="editForm" class="form-grid">'+
-  mediaDestinationHtml(v.book_id)+'<div class="field full qbook-media-direct"><label for="editedFile">Video bản hậu kỳ (tự tải khi bấm Lưu / gửi duyệt)</label><input id="editedFile" type="file" accept="video/*,.mov,.mp4,.m4v"><span class="mini-note" id="editedUploadStatus" role="status" aria-live="polite">Tệp tối đa 2 GB. Video được lưu vào thư mục Drive mặc định của đầu sách.</span></div>'+
+  mediaDestinationHtml(v.book_id)+'<div class="field full qbook-media-direct"><label for="editedFile">Video bản hậu kỳ (tự tải khi bấm Lưu / gửi duyệt)</label><input id="editedFile" type="file" accept="video/*,.mov,.mp4,.m4v"><button type="button" class="btn qbook-media-drive-pick" data-drive-pick="output_url">Hoặc chọn video đã tải lên Drive</button><span class="mini-note" id="editedUploadStatus" role="status" aria-live="polite">Tệp tối đa 2 GB. Video được lưu vào thư mục Drive mặc định của đầu sách.</span></div>'+
   '<div class="field full"><label for="editImages">Ảnh hậu kỳ / minh chứng (nếu có)</label><input id="editImages" type="file" accept="image/*,.heic,.heif" multiple><span class="mini-note">Tối đa 10 ảnh, mỗi ảnh 25 MB; cùng thư mục Drive với video.</span></div>'+
   '<details class="qbook-link-fallback"><summary>Đã có video hậu kỳ trên Drive? Dùng liên kết</summary><div class="field"><label for="editOutputUrl">Liên kết video hậu kỳ (khi không chọn tệp)</label><input id="editOutputUrl" name="output_url" type="url" placeholder="https://drive.google.com/..." value="'+E(v.output_url||'')+'"></div></details>'+
   '<div class="field"><label for="editStatus">Trạng thái</label><select id="editStatus" name="status"><option value="ĐANG HẬU KỲ">Đang hậu kỳ</option><option value="CHỜ DUYỆT">Gửi trưởng nhóm duyệt</option></select></div>'+
@@ -681,11 +682,29 @@ function saveQuickFilm(){
  const video=$('quickFilmFile')?.files?.[0],photos=[...($('quickFilmImages')?.files||[])];
  const status=$('quickFilmStatus'),button=$('quickFilmSave');
  if(!state.rights.film&&!state.rights.admin){status.textContent='Tài khoản chưa được cấp quyền Quay video.';return;}
- if(!bookId||!lessonId||!video){status.textContent='Chọn đủ đầu sách, bài/tiết và video trước khi lưu.';return;}
+ const picked=!video?state.quickFilmDrive:null;
+ if(!bookId||!lessonId||(!video&&!picked)){status.textContent='Chọn đủ đầu sách, bài/tiết và video trước khi lưu.';return;}
+ if(picked&&!photos.length){
+  // Video already on the shared Drive: no Google prompt, just record it for the lesson.
+  const original=button.textContent;button.disabled=true;button.textContent='Đang lưu…';
+  status.textContent='Đang ghi nhận video '+picked.name+' cho bài/tiết…';
+  api('POST','/api/video/film-direct',{book_id:bookId,lesson_id:lessonId,raw_url:picked.url,note:form.elements.note.value||''})
+   .then(async response=>{
+    if(!response?.ok)throw Error('Máy chủ chưa xác nhận hoàn thành quay.');
+    state.quickFilmDrive=null;status.textContent='Đã ghi nhận video từ Drive cho bài/tiết.';
+    toast('Đã lưu video quay: '+(response.created?'Tạo mới':'Cập nhật')+' thành công.');
+    state.quickFilmLesson='';state.videoPage=1;
+    await load({initial:true});
+    if(state.view==='film')await refreshVideoList();
+   })
+   .catch(e=>{status.textContent='Chưa lưu được: '+e.message;toast(e.message);})
+   .finally(()=>{button.disabled=false;button.textContent=original;});
+  return;
+ }
  try{
   validateMediaPhotos(photos);
   appendEvidenceLinks(form.elements.note.value,photos.map(file=>({name:file.name,url:'https://drive.google.com/file/d/example-identifier/view'})));
-  if(!video.size||video.size>2*1024*1024*1024)throw Error('Video phải có dữ liệu và không vượt 2 GB.');
+  if(video&&(!video.size||video.size>2*1024*1024*1024))throw Error('Video phải có dữ liệu và không vượt 2 GB.');
   if(!state.googleClientId||!window.google?.accounts?.oauth2)throw Error('Chưa có cấu hình Google Drive hoặc thư viện Google chưa sẵn sàng.');
  }catch(e){status.textContent=e.message;return;}
  const destination=resolveMediaFolder(state.books,bookId);
@@ -694,8 +713,8 @@ function saveQuickFilm(){
  // Google prompt must be initiated by the operator's Submit interaction.
  try{askGoogleDriveToken(async token=>{
   try{
-   const videoKey=bookId+'|'+lessonId+'|'+video.name+'|'+video.size+'|'+video.lastModified;
-   const link=state.quickFilmUploadedKey===videoKey&&state.quickFilmUploadedUrl?
+   const videoKey=picked?'drive|'+picked.id:bookId+'|'+lessonId+'|'+video.name+'|'+video.size+'|'+video.lastModified;
+   const link=picked?picked.url:state.quickFilmUploadedKey===videoKey&&state.quickFilmUploadedUrl?
     state.quickFilmUploadedUrl:await uploadToDriveFile(video,bookId,token,msg=>status.textContent=msg);
    state.quickFilmUploadedKey=videoKey;state.quickFilmUploadedUrl=link;
    // This Drive URL remains available for retry if recording metadata fails.
@@ -710,7 +729,7 @@ function saveQuickFilm(){
    status.textContent='Đã tải xong lên Drive. Đang ghi nhận bài/tiết vào Qbooks…';
    const response=await api('POST','/api/video/film-direct',{book_id:bookId,lesson_id:lessonId,raw_url:link,note});
    if(!response?.ok)throw Error('Máy chủ chưa xác nhận hoàn thành quay.');
-   mediaPhotoCache.clear();state.quickFilmUploadedUrl='';state.quickFilmUploadedKey='';status.textContent='Đã lưu video và ảnh vào Drive; Qbooks đã ghi nhận bài/tiết thành công.';
+   mediaPhotoCache.clear();state.quickFilmUploadedUrl='';state.quickFilmUploadedKey='';state.quickFilmDrive=null;status.textContent='Đã lưu video và ảnh vào Drive; Qbooks đã ghi nhận bài/tiết thành công.';
    toast('Đã lưu video quay: '+(response.created?'Tạo mới':'Cập nhật')+' thành công.');
    state.quickFilmLesson='';state.videoPage=1;
    await load({initial:true});
@@ -723,6 +742,26 @@ function saveQuickFilm(){
  });}catch(e){
   button.disabled=false;button.textContent=original;status.textContent=e.message;
  }
+}
+// Videos uploaded with the Google Drive app (keeps uploading with the phone locked) into the Media inbox folder.
+function syncQuickDrive(){
+ const f=state.quickFilmDrive,note=$('quickFilmDrivePicked'),input=$('quickFilmFile');
+ if(input)input.required=!f;
+ if(note){note.hidden=!f;note.textContent=f?'✓ Đã chọn video trên Drive: '+f.name+' (bấm Lưu để ghi nhận)':'';}
+}
+async function pickMediaDrive(target){
+ const picked=await openDrivePicker({endpoint:'/api/video/drive-inbox',token:()=>state.token,email:state.user?.email||'',multiple:false,
+  title:target==='output_url'?'Chọn video hậu kỳ từ Drive':'Chọn video quay từ Drive',confirmLabel:'Dùng video này'});
+ const f=picked[0];if(!f)return;
+ if(target==='quick'){
+  state.quickFilmDrive=f;const input=$('quickFilmFile');if(input)input.value='';
+  syncQuickDrive();return;
+ }
+ const input=document.querySelector('[name="'+target+'"]');if(!input)return;
+ input.value=f.url;input.closest('details')?.setAttribute('open','');input.dispatchEvent(new Event('input',{bubbles:true}));
+ const file=$(target==='raw_url'?'rawFile':'editedFile');if(file)file.value='';
+ const status=$(target==='raw_url'?'rawUploadStatus':'editedUploadStatus');
+ if(status)status.textContent='✓ Đã chọn video trên Drive: '+f.name+'. Bấm Lưu để ghi nhận.';
 }
 function wireQuickFilm(){
  const form=$('quickFilmForm');if(!form)return;
@@ -770,7 +809,9 @@ function wireQuickFilm(){
 }
 function wire(){
  initializeLessonSelection();
- wireQuickFilm();
+ wireQuickFilm();syncQuickDrive();
+ document.querySelectorAll('[data-drive-pick]').forEach(b=>b.onclick=()=>pickMediaDrive(b.dataset.drivePick).catch(e=>toast(e.message)));
+ $('quickFilmFile')?.addEventListener('change',()=>{if($('quickFilmFile').files.length){state.quickFilmDrive=null;syncQuickDrive();}});
  const managementFilter=$('managementBookFilter');
  if(managementFilter)managementFilter.onchange=e=>{state.managementBook=e.target.value;render();};
  if($('catalogBook'))$('catalogBook').onchange=e=>{state.catalogBook=e.target.value;state.catalogWeek='';render();};

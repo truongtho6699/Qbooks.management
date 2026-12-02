@@ -6,6 +6,7 @@ import {syncStatus,driveInit,driveChunk,sheetCommit,DIRECT_DRIVE_CHUNK,createDir
 import {googleAccessToken} from './drive-auto-worker.js';
 import {checkDriveCopy} from './r2-drive-move.js';
 import {videoApi} from './video-manager.js';
+import {listInbox,inboxFile,inboxThumb,inboxFolder} from './drive-inbox.js';
 import {MENU_KEYS,MENU_LABELS,resolveMenuPermissions,allowedMenu,menuDefaults} from './menu-permissions.js';
 
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -729,6 +730,12 @@ async function handle(req,env){
    return json({ok:true});
   }
  }
+ // ---- Drive video inbox (packing): videos uploaded with the Google Drive app, not yet attached ----
+ if(method==='GET'&&(path==='/api/drive-inbox'||path==='/api/drive-inbox/thumb')){
+  await requireMenu('orders.pack');needRole(user,'PACKER');
+  if(path==='/api/drive-inbox/thumb')return inboxThumb(env,'pack',clean(url.searchParams.get('id')));
+  return json(await listInbox(env,'pack',{pageToken:clean(url.searchParams.get('pageToken')).slice(0,500)}));
+ }
  if(method==='POST'&&path==='/api/uploads'){
   const b=await requestJSON(req);await requireMenu(b.stage==='GIAO_HANG'?'orders.ship':'orders.pack');const order=await orderById(env,b.orderId);
   if(order.status!==(b.stage==='GIAO_HANG'?STATUS.SHIP:STATUS.PACK)||!hasRole(user,b.stage==='GIAO_HANG'?'SHIPPER':'PACKER'))throw Object.assign(new Error('Không có quyền tải lên đơn này.'),{status:403});
@@ -795,7 +802,7 @@ async function handle(req,env){
      await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(u.drive_file_id)+'?supportsAllDrives=true',{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});
     }catch{}
    }
-   await env.DB.batch([env.DB.prepare('DELETE FROM upload_parts WHERE upload_id=?').bind(id),env.DB.prepare('DELETE FROM uploads WHERE id=? AND user_id=?').bind(id,user.id)]);
+   await env.DB.batch([env.DB.prepare('DELETE FROM upload_parts WHERE upload_id=?').bind(id),env.DB.prepare("DELETE FROM drive_links WHERE module='pack' AND ref_id=?").bind(id),env.DB.prepare('DELETE FROM uploads WHERE id=? AND user_id=?').bind(id,user.id)]);
    await audit(env,user,'UPLOAD_CANCELLED',u.order_id,u.filename);
    return json({ok:true});
   }
@@ -864,6 +871,33 @@ async function handle(req,env){
    await requireMenu('orders.pack');needRole(user,'PACKER');const id=pMatch[1],o=await orderById(env,id),b=await requestJSON(req);
   if(o.status!==STATUS.PACK)throw Error('Đơn đã đóng hoặc không còn ở trạng thái chờ.');
   await assertOrderLock(env,user,id,'DONG_HANG');
+  const helpers=Array.isArray(b.nguoiDongCung)?b.nguoiDongCung.map(clean).filter(Boolean):[];
+  if(helpers.length>100)throw Error('Số lượng người đóng cùng vượt giới hạn.');
+  const boxes=Number(b.boxes);
+  if(!Number.isSafeInteger(boxes)||boxes<0)throw Error('Số thùng không hợp lệ.');
+  // Videos picked from the Drive inbox are attached in the same request that closes the order.
+  const picks=[...new Set((Array.isArray(b.driveVideoIds)?b.driveVideoIds:[]).map(clean).filter(Boolean))];
+  if(picks.length>20)throw Error('Chọn tối đa 20 video Drive cho một đơn.');
+  const pickedIds=[];
+  if(picks.length){
+   const token=await googleAccessToken(env),files=[];
+   for(const fileId of picks)files.push(await inboxFile(env,'pack',fileId,{token}));
+   const stmts=[];
+   for(const f of files){
+    const upId=uid();pickedIds.push(upId);
+    stmts.push(env.DB.prepare("INSERT INTO drive_links(file_id,module,ref_id,field,actor_id) VALUES(?,'pack',?,'VIDEO_DONG_HANG',?)").bind(f.id,upId,user.id));
+    stmts.push(env.DB.prepare("INSERT INTO uploads(id,order_id,user_id,stage,object_key,filename,content_type,bytes,upload_id,chunk_size,status,completed_at,drive_file_id,drive_folder_url,drive_completed_at,drive_verified_at,r2_deleted_at) VALUES(?,?,?,'VIDEO_DONG_HANG',?,?,?,?,NULL,?,'COMPLETE',CURRENT_TIMESTAMP,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+     .bind(upId,id,user.id,'drivepick:'+f.id,f.name.slice(0,250)||f.id,f.mimeType,f.size,f.size,f.id,'https://drive.google.com/drive/folders/'+inboxFolder(env,'pack')));
+   }
+   try{await env.DB.batch(stmts);}
+   catch(e){
+    if(/UNIQUE|PRIMARY KEY|constraint/i.test(String(e?.message||e)))throw Object.assign(new Error('Có video vừa được gắn vào đơn khác. Tải lại danh sách video Drive và chọn lại.'),{status:409});
+    throw e;
+   }
+  }
+  const undoPicks=async()=>{if(!pickedIds.length)return;const ph=pickedIds.map(()=>'?').join(',');
+   await env.DB.batch([env.DB.prepare("DELETE FROM drive_links WHERE module='pack' AND ref_id IN ("+ph+")").bind(...pickedIds),env.DB.prepare('DELETE FROM uploads WHERE id IN ('+ph+')').bind(...pickedIds)]).catch(()=>{});};
+  try{
   await checkUploads(env,id,['ANH_HOA_DON','VIDEO_DONG_HANG','HANG_HOA']);
   // Re-pack: every stage that was sent back needs at least one NEW file.
   let redo=[];try{redo=JSON.parse(o.repack_stages||'[]');}catch{}
@@ -873,15 +907,13 @@ async function handle(req,env){
    const missing=redo.filter(x=>!have.has(x));
    if(missing.length)throw Error('Đơn đóng lại cần tải mới: '+missing.map(x=>labels[x]||x).join(', ')+'.');
   }
-  const helpers=Array.isArray(b.nguoiDongCung)?b.nguoiDongCung.map(clean).filter(Boolean):[];
-  if(helpers.length>100)throw Error('Số lượng người đóng cùng vượt giới hạn.');
-  const boxes=Number(b.boxes);
-  if(!Number.isSafeInteger(boxes)||boxes<0)throw Error('Số thùng không hợp lệ.');
   const result=await env.DB.prepare("UPDATE orders SET status=?,boxes=?,packing_helpers=?,packing_note=?,packed_by=?,packed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,repack_stages='',local_dirty=CASE WHEN source_system='GOOGLE_SHEETS' THEN 1 ELSE local_dirty END WHERE id=? AND status=?")
    .bind(STATUS.SHIP,boxes,JSON.stringify(helpers),clean(b.note),user.id,id,STATUS.PACK).run();
   if(!result.meta.changes)throw Error('Đơn đã được người khác xử lý.');
+  }catch(e){await undoPicks();throw e;}
   await env.DB.prepare('DELETE FROM order_locks WHERE order_id=? AND user_id=?').bind(id,user.id).run();
-  await audit(env,user,'PACK',id);return json({ok:true,status:STATUS.SHIP});
+  if(picks.length)await audit(env,user,'PACK_DRIVE_VIDEO',id,JSON.stringify(picks)).catch(()=>{});
+  await audit(env,user,'PACK',id);return json({ok:true,status:STATUS.SHIP,driveVideos:picks.length});
  }
  // ---- Re-pack: a packed order (wrong items, bad video/photos) goes back to the warehouse ----
  const repackMatch=path.match(/^\/api\/orders\/([A-Za-z0-9_-]+)\/repack$/);
