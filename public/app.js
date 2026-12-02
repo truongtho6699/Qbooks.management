@@ -49,7 +49,8 @@ async function syncWakeLock(){
 }
 setInterval(syncWakeLock,1500);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wakeLockBusy=false;syncWakeLock();}});
-function notice(text='',ok=false){$('notice').textContent=ok?text:humanizeError(text);$('notice').className=ok?'notice ok':'notice';}
+// notice('') clears the message; only a real error text is turned into a friendly explanation.
+function notice(text='',ok=false){$('notice').textContent=ok||!text?text:humanizeError(text);$('notice').className=ok?'notice ok':'notice';}
 async function api(method,path,data,blob=false,externalSignal=null){
  const headers={};if(state.token)headers.authorization='Bearer '+state.token;
  if(!blob&&data!=null)headers['content-type']='application/json';
