@@ -44,8 +44,10 @@ test('a switched-off module is hidden and refused, even for an administrator',as
 
 test('/dong-hang and /media open the same app with their own name and icon',()=>{
  const redirects=fs.readFileSync('public/_redirects','utf8');
- assert.match(redirects,/^\/dong-hang\s+\/index\.html\s+200$/m);
- assert.match(redirects,/^\/media\s+\/index\.html\s+200$/m);
+ assert.match(redirects,/^\/dong-hang\s+\/\s+200$/m);
+ assert.match(redirects,/^\/media\s+\/\s+200$/m);
+ // Pages turns a rewrite to /index.html into a redirect to /, which loses the entry path.
+ assert.doesNotMatch(redirects.replace(/^#.*$/gm,''),/index\.html/);
  for(const [slug,icon] of [['dong-hang','pack'],['media','media']]){
   const m=JSON.parse(fs.readFileSync('public/manifest-'+slug+'.webmanifest','utf8'));
   assert.equal(m.id,'/'+slug);assert.equal(m.start_url,'/'+slug);
